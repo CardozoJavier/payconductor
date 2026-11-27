@@ -101,7 +101,7 @@ the error names the setting, and the value never appears in output.
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T007 Document the kafka-pipeline configuration (FR-016, contracts/configuration.md). In Getting Started, add `export PAYCONDUCTOR_DLQ_DIGEST_KEY="$(openssl rand -base64 32)"` before the kafka-pipeline spring-boot:run line. Add a kafka-pipeline configuration note: the key is required as base64 of at least 32 random bytes; wrapped output from -base64 64 without -A is rejected; the secret store is the source in deployed environments; provision the secret in every environment before deploying, or the service restarts in a loop; rotate by replacing the key and restarting, with the fingerprint identifying the key; console output is logstash JSON, and a plain-text override must include %kvp or rely on the message text; mvn clean install now needs Docker for the ITs in README.md
+- [X] T007 Document the kafka-pipeline configuration (FR-016, contracts/configuration.md). In Getting Started, add `export PAYCONDUCTOR_DLQ_DIGEST_KEY="$(openssl rand -base64 32)"` before the kafka-pipeline spring-boot:run line. Add a kafka-pipeline configuration note: the key is required as base64 of at least 32 random bytes; wrapped output from -base64 64 without -A is rejected; the secret store is the source in deployed environments; provision the secret in every environment before deploying, or the service restarts in a loop; rotate by replacing the key and restarting, with the fingerprint identifying the key; console output is logstash JSON, and a plain-text override must include %kvp or rely on the message text; mvn clean install now needs Docker for the ITs in README.md
 
 ---
 

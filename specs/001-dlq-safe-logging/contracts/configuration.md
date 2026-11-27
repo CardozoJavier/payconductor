@@ -8,7 +8,7 @@
 | Format | Standard base64 (RFC 4648) of raw key bytes. Whitespace before or after the value is ignored. Whitespace or line breaks inside it are invalid. |
 | Minimum | 32 decoded bytes |
 | Default | None in any committed file. The empty placeholder default is rejected at startup. |
-| Generation | `openssl rand -base64 32`. Don't use `-base64 64` or larger without `-A`, because openssl wraps long output across lines. |
+| Generation | `openssl rand -base64 32`. `openssl rand -base64` wraps its output every 64 characters, so more than 48 bytes (for example `-base64 64`) gives a multi-line value, which is rejected. For a longer key, encode without wrapping: `openssl rand 64 \| openssl base64 -A` (`openssl rand` has no `-A`). |
 | Source in deployed environments | The secret store, injected as the environment variable. Never committed. |
 | Rotation | Replace the value and restart. The fingerprint in each log line identifies which key produced its digest. Keep retired keys in the secret store for as long as their log lines must stay verifiable. |
 
@@ -31,4 +31,4 @@ no record is consumed and no offset is committed.
   Without it, kafka-pipeline fails on startup and restarts in a loop.
 - **Residual risk**: Spring resolves `${…}` placeholders inside the substituted value. A value
   containing `${`, which can never be valid base64, fails in Spring's placeholder resolver, whose
-  message quotes the value. Generate keys with `openssl rand -base64 32` only.
+  message quotes the value. Generate keys only with the commands in the Generation row.
