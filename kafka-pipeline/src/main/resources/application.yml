@@ -34,9 +34,19 @@ management:
       exposure:
         include: health,prometheus,metrics
 
+logging:
+  structured:
+    format:
+      # Spring Boot's built-in logstash JSON layout. Key-value pairs, such as the dlq_* fields of
+      # the DLQ alert line, become top-level members.
+      console: logstash
+
 payconductor:
   outbox:
     poll-interval-ms: 200
   kafka:
     dlq-topic: payment.events.dlq
     dlq-consumer-group: kafka-pipeline-dlq
+    # Required: base64 of at least 32 random bytes, injected from the secret store. Never commit a
+    # value. The empty default is not a key, and startup fails on it.
+    dlq-digest-key: ${PAYCONDUCTOR_DLQ_DIGEST_KEY:}
