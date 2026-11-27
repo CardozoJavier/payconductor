@@ -4,10 +4,9 @@ import io.payconductor.pipeline.domain.dlq.DlqLogEvent;
 import io.payconductor.pipeline.domain.dlq.PayloadDigester;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.spi.LoggingEventBuilder;
-import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.listener.MessageListener;
 import org.springframework.stereotype.Component;
 
 /**
@@ -21,33 +20,29 @@ import org.springframework.stereotype.Component;
  * decoded or logged. To inspect a record, fetch it at the logged coordinates and check it against
  * the digest.
  *
+ * <p>This is a plain {@link MessageListener}, deliberately not a {@code @KafkaListener} method.
+ * {@code DlqListenerConfig} registers it on Boot's listener container factory, and the container
+ * calls {@link #onMessage} directly. A {@code @KafkaListener} method would instead run through
+ * spring-messaging's handler-method adapter, which logs the method's arguments at TRACE
+ * ({@code Arguments: [...]}, through {@code ConsumerRecord.toString}: the raw key and every header's
+ * bytes, the dead-letter exception headers included) and the converted message at DEBUG. With no
+ * adapter, neither line exists at any log level.
+ *
  * <p>The value is deserialised as raw bytes for this listener only, so the size and digest match the
- * bytes stored in the topic even when they aren't valid UTF-8. Topic, consumer group, container
- * factory, acknowledgement and error handling are Boot's defaults.
+ * bytes stored in the topic even when they aren't valid UTF-8. The topic and consumer group come
+ * from {@code payconductor.kafka.dlq-topic} and {@code payconductor.kafka.dlq-consumer-group}; the
+ * container factory, acknowledgement and error handling are Boot's defaults.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class DeadLetterQueueConsumer {
+public class DeadLetterQueueConsumer implements MessageListener<String, byte[]> {
 
     private final PayloadDigester digester;
 
-    /**
-     * Logs the alert line for one dead-lettered record.
-     *
-     * <p>The raw {@link ConsumerRecord} is deliberately the only parameter, with no {@code @Payload}
-     * or {@code @Header} arguments. spring-kafka then skips message conversion: its DEBUG
-     * {@code Processing [...]} line prints an empty placeholder instead of the payload and every
-     * header, and no conversion error can quote the payload. A converted parameter would bring both
-     * leaks back.
-     */
-    @KafkaListener(
-            topics = "${payconductor.kafka.dlq-topic:payment.events.dlq}",
-            groupId = "${payconductor.kafka.dlq-consumer-group:kafka-pipeline-dlq}",
-            properties = ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG
-                    + "=org.apache.kafka.common.serialization.ByteArrayDeserializer"
-    )
-    public void onDeadLetter(ConsumerRecord<String, byte[]> record) {
+    /** Logs the alert line for one dead-lettered record. */
+    @Override
+    public void onMessage(ConsumerRecord<String, byte[]> record) {
         DlqLogEvent event = DlqLogEvent.of(record.topic(), record.partition(), record.offset(),
                 record.key(), record.value(), digester);
         LoggingEventBuilder alert = log.atError().setMessage(event.message());

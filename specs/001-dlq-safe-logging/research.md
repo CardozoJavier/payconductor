@@ -45,6 +45,30 @@ spring-boot 3.4.2 and spring-boot-autoconfigure 3.4.2 sources in `~/.m2`.
 - **Alternatives**:
   - Raise `org.springframework.kafka.listener.adapter` to INFO in `application.yml`: rejected. It
     relies on a log level anyone can lower, rather than on the code's structure.
+- **Correction (review round 1)**: the single-`ConsumerRecord` signature closed only the DEBUG
+  line. A `@KafkaListener` method still runs through spring-messaging 6.2.2's
+  `InvocableHandlerMethod.invoke` (lines 116-117, logger `org.springframework.messaging.handler.HandlerMethod`),
+  which logs `"Arguments: " + Arrays.toString(args)` at TRACE. For this listener that is
+  `ConsumerRecord.toString()` (kafka-clients 3.8.1), which prints every header as
+  `RecordHeader(key = …, value = <Arrays.toString(bytes)>)` and the raw, un-neutralised key. The
+  value printed only as `[B@…`, but the dead-letter headers and the key leaked (spec edge case
+  "Dead-letter headers", FR-012). The ITs missed it because `org.springframework.messaging` wasn't
+  at TRACE.
+  - **Closed structurally**: `DeadLetterQueueConsumer` is now a plain
+    `MessageListener<String, byte[]>`, registered by `DlqListenerConfig` (`infrastructure/config`,
+    a `KafkaListenerConfigurer`) as a `KafkaListenerEndpoint` with no factory. The registrar
+    resolves Boot's `kafkaListenerContainerFactory`, as it does for an annotated listener, and the
+    container calls `onMessage` directly. No handler-method adapter exists, so neither the TRACE
+    `Arguments:` line nor the DEBUG `Processing [...]` line can be written at any level.
+  - **Unchanged**: the topic and group placeholders; R1's value-deserializer override, now set in
+    the endpoint's consumer properties, which the factory applies as it applied the annotation's
+    `properties`; Boot's factory, ack mode and default error handler (R3). Listener exceptions now
+    reach the error handler wrapped by the container (`ListenerExecutionFailedException: Listener
+    failed`) instead of by the adapter. The container id is now `dlq-consumer`, so consumer
+    threads are named `dlq-consumer-0-C-1`.
+  - **Guard**: the ITs also run `org.springframework.messaging` at TRACE, and
+    `DeadLetterQueueConsumerIT` forbids the CR LF key's raw and JSON-escaped forms, since the
+    JSON console escapes CR LF and the FORGED-line check alone can't see it there.
 
 ## R3. Framework error-handling output (FR-014)
 
@@ -288,7 +312,8 @@ spring-boot 3.4.2 and spring-boot-autoconfigure 3.4.2 sources in `~/.m2`.
     `application.yml` can't be found. `spring-boot-starter-parent` sets the same value for the same
     reason; this repo doesn't inherit from it.
 - **Log levels in ITs**:
-  - `io.payconductor` and `org.springframework.kafka` at TRACE.
+  - `io.payconductor`, `org.springframework.kafka` and `org.springframework.messaging` at TRACE
+    (see R2's correction).
   - `org.apache.kafka` at DEBUG, as a requirement, not a convenience. At TRACE,
     `KafkaProducer.doSend` logs `ProducerRecord.toString()`, which prints header values as
     `Arrays.toString(bytes)`. The test's own producer would then print the header marker in the

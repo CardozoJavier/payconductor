@@ -78,6 +78,10 @@ import org.testcontainers.utility.DockerImageName;
                 // values reach the environment.
                 "logging.level.io.payconductor=TRACE",
                 "logging.level.org.springframework.kafka=TRACE",
+                // Guards the listener's structure: a @KafkaListener method runs through
+                // spring-messaging's InvocableHandlerMethod, which logs every argument at TRACE. For
+                // a ConsumerRecord that is the raw key and the bytes of every header.
+                "logging.level.org.springframework.messaging=TRACE",
                 // DEBUG, never TRACE: at TRACE KafkaProducer logs ProducerRecord::toString, which
                 // prints this class's own header values as Arrays.toString(bytes).
                 "logging.level.org.apache.kafka=DEBUG"

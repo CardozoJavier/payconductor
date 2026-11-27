@@ -84,6 +84,11 @@ class DeadLetterQueueConsumerIT extends AbstractKafkaPipelineIT {
             if (sent.value() != null) {
                 forbidden.payload(sent.label(), sent.value());
             }
+            // The JSON console escapes CR and LF, so the FORGED-line check alone can't see a key
+            // that reached the output without neutralisation. Its raw and escaped forms can.
+            if (sent.key() != null && !sent.key().equals(sent.expectedKey())) {
+                forbidden.marker("un-neutralised " + sent.label(), sent.key());
+            }
         }
         String fingerprint = independentFingerprint(DIGEST_KEY);
         List<Map<String, String>> expectedEvents = new ArrayList<>();
