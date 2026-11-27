@@ -7,16 +7,23 @@ spring-boot 3.4.2 and spring-boot-autoconfigure 3.4.2 sources in `~/.m2`.
 ## R1. How the listener receives the exact bytes
 
 - **Decision**: Override `value.deserializer` to `org.apache.kafka.common.serialization.ByteArrayDeserializer`
-  in the listener's own `@KafkaListener(properties = …)`. Keep the key on Boot's default
-  `StringDeserializer`. The method signature becomes `onDeadLetter(ConsumerRecord<String, byte[]> record)`.
+  for this listener only, in the consumer properties of its listener endpoint. Keep the key on
+  Boot's default `StringDeserializer`. The listener receives `ConsumerRecord<String, byte[]>`
+  (`DeadLetterQueueConsumer.onMessage`).
+  - Revised in review round 1: the override was first the listener's own
+    `@KafkaListener(properties = …)` on an `onDeadLetter(ConsumerRecord<String, byte[]> record)`
+    method. See R2, "Correction (review round 1)".
 - **Rationale**:
   - The module configures no deserializers, so Boot defaults to `StringDeserializer`, which decodes
     lossily: non-UTF-8 bytes become U+FFFD. Re-encoding a decoded `String` can't reproduce the wire
     bytes, which breaks FR-003, FR-004 and US2 AS3.
   - `ByteArrayDeserializer` never throws, and a `null` value stays `null` (a tombstone).
-  - The `properties` attribute overrides the consumer factory's settings for this listener only.
-    The KafkaListener Javadoc says it supersedes same-named factory properties, and
-    `DefaultKafkaConsumerFactory` supports overrides.
+  - The endpoint's consumer properties override the consumer factory's settings for this listener
+    only. The container factory copies them into the container properties
+    (`AbstractKafkaListenerContainerFactory.initializeContainer`), and the container passes them to
+    `DefaultKafkaConsumerFactory.createConsumer`, which supports overrides. That is the same path
+    the annotation's `properties` attribute took; the KafkaListener Javadoc says it supersedes
+    same-named factory properties.
   - Boot's `kafkaListenerContainerFactory`, ack mode (BATCH), group and error handler stay as they
     are (FR-015).
   - If the override were ever lost, assigning `record.value()` to `byte[]` throws a
@@ -29,12 +36,16 @@ spring-boot 3.4.2 and spring-boot-autoconfigure 3.4.2 sources in `~/.m2`.
 
 ## R2. Closing spring-kafka's DEBUG `Processing [message]` leak
 
-- **Decision**: The listener method has exactly one parameter, a `ConsumerRecord`, and returns
-  `void`. It takes no `@Payload` or `@Header` parameters. A Javadoc note on the method says why.
+- **Decision**: The listener is a plain `MessageListener<String, byte[]>` that the container calls
+  directly, so no messaging adapter exists to write the `Processing [...]` line.
+  - Revised in review round 1: the decision was first a `@KafkaListener` method with exactly one
+    parameter, a `ConsumerRecord`, returning `void`, with no `@Payload` or `@Header` parameters.
+    The rationale below is for that signature, which closed this DEBUG line but not
+    spring-messaging's TRACE line. See "Correction (review round 1)".
 - **Rationale**:
   - `RecordMessagingMessageListenerAdapter.onMessage` logs `"Processing [" + message + "]"` at
     DEBUG, where `message` is the converted Spring `Message`.
-  - With today's `@Payload String`, that line prints the full payload and every header. That
+  - With the pre-feature `@Payload String`, that line prints the full payload and every header. That
     includes dead-letter headers such as the exception message, which can quote payload fragments.
   - When every parameter is non-convertible and the return type is `void`,
     `MessagingMessageListenerAdapter` sets `conversionNeeded=false`. The adapter then logs
@@ -66,6 +77,11 @@ spring-boot 3.4.2 and spring-boot-autoconfigure 3.4.2 sources in `~/.m2`.
     reach the error handler wrapped by the container (`ListenerExecutionFailedException: Listener
     failed`) instead of by the adapter. The container id is now `dlq-consumer`, so consumer
     threads are named `dlq-consumer-0-C-1`.
+  - **Not inherited**: `AbstractKafkaListenerContainerFactory.createListenerContainer` applies
+    `configureEndpoint` (record filter strategy, ack-discarded, reply template, batch-listener
+    default) only to an `AbstractKafkaListenerEndpoint`. A `RecordFilterStrategy` bean added later
+    would reach annotated listeners through Boot's factory, but not this endpoint. None exists
+    today, and the listener sends no replies.
   - **Guard**: the ITs also run `org.springframework.messaging` at TRACE, and
     `DeadLetterQueueConsumerIT` forbids the CR LF key's raw and JSON-escaped forms, since the
     JSON console escapes CR LF and the FORGED-line check alone can't see it there.
@@ -81,8 +97,12 @@ spring-boot 3.4.2 and spring-boot-autoconfigure 3.4.2 sources in `~/.m2`.
     following all use it: `DefaultErrorHandler` ("Failed to handle … with …"),
     `FailedRecordTracker` ("Backoff … exhausted for …"), `SeekUtils` and
     `CommonLoggingErrorHandler`.
-  - `ListenerExecutionFailedException` messages carry the method signature and the bean's
-    `toString`, never the payload.
+  - `ListenerExecutionFailedException` messages never carry the payload. For the plain
+    `MessageListener`, the container wraps a listener exception with the fixed message
+    `Listener failed` (`KafkaMessageListenerContainer.decorateException`); the consumer's own
+    exception is the cause.
+    - Revised in review round 1: the `@KafkaListener` method's adapter wrapped it with the method
+      signature and the bean's `toString`. See R2, "Correction (review round 1)".
   - The one known payload-bearing path is a `MessageConversionException` quoting
     `GenericMessage [payload=…]`. R2 removes conversion, which closes it.
   - `KafkaUtils.setConsumerRecordFormatter` is a JVM-wide static, so the design doesn't depend on

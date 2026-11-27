@@ -22,11 +22,13 @@ import org.springframework.stereotype.Component;
  *
  * <p>This is a plain {@link MessageListener}, deliberately not a {@code @KafkaListener} method.
  * {@code DlqListenerConfig} registers it on Boot's listener container factory, and the container
- * calls {@link #onMessage} directly. A {@code @KafkaListener} method would instead run through
- * spring-messaging's handler-method adapter, which logs the method's arguments at TRACE
- * ({@code Arguments: [...]}, through {@code ConsumerRecord.toString}: the raw key and every header's
- * bytes, the dead-letter exception headers included) and the converted message at DEBUG. With no
- * adapter, neither line exists at any log level.
+ * calls {@link #onMessage} directly. A {@code @KafkaListener} method would instead run through two
+ * adapter layers, and each writes its own line. spring-kafka's
+ * {@code RecordMessagingMessageListenerAdapter} logs the converted message at DEBUG
+ * ({@code Processing [...]}). spring-messaging's {@code InvocableHandlerMethod} logs the method's
+ * arguments at TRACE ({@code Arguments: [...]}, through {@code ConsumerRecord.toString}: the raw
+ * key and every header's bytes, the dead-letter exception headers included). With no adapter,
+ * neither line exists at any log level.
  *
  * <p>The value is deserialised as raw bytes for this listener only, so the size and digest match the
  * bytes stored in the topic even when they aren't valid UTF-8. The topic and consumer group come

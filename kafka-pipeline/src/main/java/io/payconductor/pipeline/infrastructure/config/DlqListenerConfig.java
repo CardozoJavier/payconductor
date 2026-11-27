@@ -28,11 +28,18 @@ import org.springframework.kafka.support.converter.MessageConverter;
  * header, dead-letter exception headers included. A plain listener has no adapter, so neither line
  * can be written at any level, and the protection doesn't depend on a log level.
  *
- * <p>Otherwise the listener is set up as {@code @KafkaListener} would set it up. The endpoint is
- * registered without a factory, so the registrar resolves Boot's {@code kafkaListenerContainerFactory}
- * exactly as it does for an annotated listener: Boot's consumer settings, ack mode and default
- * error handler apply unchanged. The topic and group placeholders are the ones the annotation
- * used, and the only consumer override is the value deserializer, for this listener only.
+ * <p>The endpoint is registered without a factory, so the registrar resolves Boot's
+ * {@code kafkaListenerContainerFactory} exactly as it does for an annotated listener: Boot's
+ * consumer settings, ack mode and default error handler apply to this container unchanged. The
+ * topic and group placeholders are the ones the annotation used, and the only consumer override is
+ * the value deserializer, for this listener only.
+ *
+ * <p>One difference from an annotated listener: the factory copies its endpoint-level settings
+ * (record filter strategy, ack-discarded, reply template, batch-listener default) only onto
+ * spring-kafka's {@code AbstractKafkaListenerEndpoint}, which this endpoint deliberately doesn't
+ * extend. So a {@code RecordFilterStrategy} bean added later would reach annotated listeners
+ * through Boot's factory, but not this one. No such bean exists today, and this listener sends no
+ * replies.
  */
 @Configuration(proxyBeanMethods = false)
 public class DlqListenerConfig implements KafkaListenerConfigurer {

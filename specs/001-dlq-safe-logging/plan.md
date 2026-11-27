@@ -70,8 +70,8 @@ The design has five parts:
 - **`DlqDigestConfig`** (`infrastructure/config`) reads `payconductor.kafka.dlq-digest-key` by hand and builds the `PayloadDigester` bean. A bad key fails the bean during singleton creation, before any listener container starts.
 - **`DeadLetterQueueConsumer`**:
   - Keeps its topic, group and Boot container factory.
-  - Overrides `value.deserializer` to `ByteArrayDeserializer` in its own `@KafkaListener(properties=…)`.
-  - Takes a single `ConsumerRecord<String, byte[]>`, so spring-kafka sets `conversionNeeded=false`. Its DEBUG `Processing [...]` line then prints no payload or headers, and no conversion exception can carry the payload.
+  - Overrides `value.deserializer` to `ByteArrayDeserializer` for this listener only, in its listener endpoint's consumer properties (revised in review round 1: first set in its own `@KafkaListener(properties=…)`; see research.md R2, "Correction (review round 1)").
+  - Is a plain `MessageListener<String, byte[]>`, registered by `DlqListenerConfig` (`infrastructure/config`) as an endpoint on Boot's container factory, so the container calls `onMessage` directly. With no messaging adapter, neither spring-kafka's DEBUG `Processing [...]` line nor spring-messaging's TRACE `Arguments: [...]` line is written, and no conversion exception can carry the payload (revised in review round 1: first a `@KafkaListener` method taking a single `ConsumerRecord<String, byte[]>`, so spring-kafka set `conversionNeeded=false`; that closed the DEBUG line but not the TRACE line).
   - Logs one ERROR event through SLF4J's fluent API: seven `addKeyValue` fields plus a message that repeats them as `key=value` text. That is the addition chosen at Gate 2, so a plain-text profile still carries every field.
 - **`application.yml`**:
   - adds `logging.structured.format.console: logstash`;
