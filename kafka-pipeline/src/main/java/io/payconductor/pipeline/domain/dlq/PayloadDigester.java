@@ -1,0 +1,103 @@
+package io.payconductor.pipeline.domain.dlq;
+
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.Objects;
+import javax.crypto.Mac;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * Identifies a DLQ payload in logs by a keyed digest, so operators can match a log line to the exact
+ * record bytes without the bytes ever being written out.
+ *
+ * <p>The digest is HMAC-SHA-256 over the value bytes, as 64 lowercase hex characters. The key
+ * fingerprint, the first 8 lowercase hex characters of the SHA-256 of the decoded key, tells which
+ * key produced a digest, so digests from before and after a rotation can't be confused.
+ *
+ * <p>Immutable and thread-safe: {@link Mac} isn't thread-safe, so every {@link #digestHex} call
+ * creates its own.
+ */
+public final class PayloadDigester {
+
+    private static final String HMAC_ALGORITHM = "HmacSHA256";
+    private static final String FINGERPRINT_ALGORITHM = "SHA-256";
+    private static final int FINGERPRINT_HEX_LENGTH = 8;
+    private static final HexFormat HEX = HexFormat.of();
+
+    private final SecretKey key;
+    private final String keyFingerprint;
+
+    private PayloadDigester(SecretKey key, String keyFingerprint) {
+        this.key = key;
+        this.keyFingerprint = keyFingerprint;
+    }
+
+    /**
+     * Builds a digester from the configured base64 key.
+     *
+     * <p>Fails fast if the JVM lacks SHA-256 or HmacSHA256, so a broken runtime is caught at startup
+     * rather than on the first DLQ record. The decoded key bytes are zero-filled before returning;
+     * only the {@link SecretKeySpec}'s own copy is kept.
+     *
+     * @param settingLabel the operator-facing name of the setting, for error messages
+     * @param configured the base64 (RFC 4648) encoding of at least 32 key bytes
+     * @throws PayloadDigestException if SHA-256 or HmacSHA256 is unavailable
+     */
+    public static PayloadDigester fromBase64Key(String settingLabel, String configured) {
+        byte[] decoded = Base64.getDecoder().decode(configured);
+        try {
+            SecretKey key = new SecretKeySpec(decoded, HMAC_ALGORITHM);
+            String fingerprint = fingerprintOf(decoded);
+            Mac.getInstance(HMAC_ALGORITHM);
+            return new PayloadDigester(key, fingerprint);
+        } catch (NoSuchAlgorithmException e) {
+            throw new PayloadDigestException("HMAC-SHA-256 or SHA-256 unavailable in this JVM", e);
+        } finally {
+            Arrays.fill(decoded, (byte) 0);
+        }
+    }
+
+    /**
+     * Computes the HMAC-SHA-256 of {@code value}.
+     *
+     * <p>{@code null} is rejected: {@link Mac#doFinal(byte[])} would otherwise treat it as zero
+     * bytes, and a tombstone would get the digest of an empty value.
+     *
+     * @param value the exact record value bytes; callers handle tombstones before calling
+     * @return 64 lowercase hex characters
+     * @throws NullPointerException if {@code value} is null
+     * @throws PayloadDigestException if the JCA can't create or initialise the {@link Mac}
+     */
+    public String digestHex(byte[] value) {
+        Objects.requireNonNull(value, "value");
+        Mac mac;
+        try {
+            mac = Mac.getInstance(HMAC_ALGORITHM);
+            mac.init(key);
+        } catch (GeneralSecurityException e) {
+            throw new PayloadDigestException("HMAC-SHA-256 computation failed", e);
+        }
+        return HEX.formatHex(mac.doFinal(value));
+    }
+
+    /** The first 8 lowercase hex characters of the SHA-256 of the decoded key bytes. */
+    public String keyFingerprint() {
+        return keyFingerprint;
+    }
+
+    /** Exposes only the fingerprint, never key material. */
+    @Override
+    public String toString() {
+        return "PayloadDigester[keyFingerprint=" + keyFingerprint + "]";
+    }
+
+    private static String fingerprintOf(byte[] keyBytes) throws NoSuchAlgorithmException {
+        byte[] hash = MessageDigest.getInstance(FINGERPRINT_ALGORITHM).digest(keyBytes);
+        return HEX.formatHex(hash).substring(0, FINGERPRINT_HEX_LENGTH);
+    }
+}
