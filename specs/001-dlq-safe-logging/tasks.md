@@ -79,7 +79,7 @@ The digest and fingerprint behaviour is already tested by T002 (RFC vectors, rot
 (an independent HMAC over the raw bytes, including non-UTF-8). This phase adds the operator
 procedure.
 
-- [ ] T005 [US2] Add an operations section, "Verifying a DLQ digest", with the quickstart runbook (SC-005): check the key fingerprint with base64 -d, shasum -a 256 and cut -c1-8; fetch the exact value bytes with kcat -f '%s'; compute openssl dgst -sha256 -mac HMAC -macopt hexkey:<hex key>. Run every command end to end against the docker-compose broker: produce a record, let a locally run kafka-pipeline log it, then reproduce its digest and fingerprint. If kcat isn't installed, run it from the edenhill kcat Docker image, tag 1.7.1. Correct both files if a command differs, and record the commands and their output in the unit report in README.md and specs/001-dlq-safe-logging/quickstart.md
+- [X] T005 [US2] Add an operations section, "Verifying a DLQ digest", with the quickstart runbook (SC-005): check the key fingerprint with base64 -d, shasum -a 256 and cut -c1-8; fetch the exact value bytes with kcat -f '%s'; compute openssl dgst -sha256 -mac HMAC -macopt hexkey:<hex key>. Run every command end to end against the docker-compose broker: produce a record, let a locally run kafka-pipeline log it, then reproduce its digest and fingerprint. If kcat isn't installed, run it from the edenhill kcat Docker image, tag 1.7.1. Correct both files if a command differs, and record the commands and their output in the unit report in README.md and specs/001-dlq-safe-logging/quickstart.md
 
 **Checkpoint**: US2 is complete. An engineer can verify a logged digest from a single line.
 
