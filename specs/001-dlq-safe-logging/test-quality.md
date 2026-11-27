@@ -74,3 +74,40 @@ test below checks a distinct behaviour named in the spec or research R7 and R8, 
 1. 2026-11-27: full run, 32 mutants, 4 gaps → 0 tests, 4 triaged (MUT-1).
 2. 2026-11-27: targeted re-run on PayloadDigester, DlqDigestConfig and DeadLetterQueueConsumer (15 mutants): 0 blocking gaps (4 triaged).
 3. 2026-11-27: final full run (32 mutants): 0 blocking gaps (keel-classify exit 0).
+
+## Re-mutation at finish
+
+REV-1 changed production code after the test-quality commit (`5a268ed`). It replaced the
+`@KafkaListener` method with a plain `MessageListener`, registered by the new `DlqListenerConfig`,
+so finish re-mutated the changed classes.
+
+**Classes**: `DlqListenerConfig` (including `DlqListenerConfig$RecordListenerEndpoint`) and
+`DeadLetterQueueConsumer`. The run used the same tool, command shape and test selection as above
+(unit tests only; ITs excluded by name).
+
+**Summary** (targeted re-run after FIN-1): 15 mutants (15 in scope); killed 0; coverage gaps 0; assertion gaps 0; triaged 15; excluded 0
+
+**Summary** (final full run, all 7 changed classes): 46 mutants (46 in scope); killed 28; coverage gaps 0; assertion gaps 0; triaged 18; excluded 0
+
+| Gaps | Resolution |
+|---|---|
+| 15 NO_COVERAGE, in `DlqListenerConfig`, its endpoint and `DeadLetterQueueConsumer.onMessage` | FIN-1 (`37ed7cc`). All 15 are triaged; no unit test covers these infrastructure classes by design (constitution: unit tests cover domain logic only). |
+
+FIN-1 backed the triage with a PIT run that used the ITs as target tests.
+- **Killed by `DeadLetterQueueConsumerIT`**: 9 of the 15 mutants.
+- **Equivalent**: 5, confirmed against the spring-kafka 3.3.2 sources: `getGroup`,
+  `getTopicPartitionsToAssign`, `getClientIdPrefix`, `isSplitIterables`, `toString`.
+- **Not worth a test**: 1, `getAutoStartup` forced to `TRUE`. It only differs under
+  `spring.kafka.listener.auto-startup=false`, which nothing sets.
+
+Per-mutant results: `.git/keel/001-dlq-safe-logging/mut/fin-2/it-targeted-mutations.tsv`.
+
+MUT-1's triage row `75fd503` (`DeadLetterQueueConsumer:54`) no longer matches a mutant, because
+REV-1 removed that line. Its successor `e14f2ba` (`DeadLetterQueueConsumer:51 onMessage`) is
+triaged with the same reason.
+
+**Rounds**:
+1. 2026-11-27: first targeted run (`fin-1`) hit a keel-mutate check-3 false positive (tool failure). keel was fixed.
+2. 2026-11-27: targeted run (`fin-2`) found 15 gaps → 0 tests, 15 triaged (FIN-1).
+3. 2026-11-27: targeted re-run (`fin-3`) found 0 blocking gaps.
+4. 2026-11-27: final full run (`fin-4`) found 0 blocking gaps (keel-classify exit 0).

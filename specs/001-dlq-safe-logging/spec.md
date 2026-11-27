@@ -2,7 +2,7 @@
 
 **Feature Branch**: `001-dlq-safe-logging`  
 **Created**: 2026-11-27  
-**Status**: Approved (Gate 1, 2026-11-27)  
+**Status**: Implemented (2026-11-27)  
 **Path**: full  
 **Base**: a0babeeede0cc0ae13b844d3cec0fc9ff87f3f7b (main)  
 **Input**: User description: "The DLQ consumer must never log raw payloads: log topic, partition, offset, key, payload size and a SHA-256 digest instead"
