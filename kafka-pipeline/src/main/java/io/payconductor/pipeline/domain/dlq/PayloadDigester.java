@@ -1,5 +1,6 @@
 package io.payconductor.pipeline.domain.dlq;
 
+import io.payconductor.pipeline.domain.dlq.InvalidDigestKeyException.Reason;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -27,6 +28,7 @@ public final class PayloadDigester {
     private static final String HMAC_ALGORITHM = "HmacSHA256";
     private static final String FINGERPRINT_ALGORITHM = "SHA-256";
     private static final int FINGERPRINT_HEX_LENGTH = 8;
+    private static final int MIN_KEY_BYTES = 32;
     private static final HexFormat HEX = HexFormat.of();
 
     private final SecretKey key;
@@ -40,16 +42,22 @@ public final class PayloadDigester {
     /**
      * Builds a digester from the configured base64 key.
      *
+     * <p>The value is stripped of surrounding whitespace, then rejected, in this order, if it is
+     * missing or blank, isn't standard base64 (whitespace or a line break inside it included), or
+     * decodes to fewer than 32 bytes. Each rejection message names the setting and what it needs,
+     * never the value.
+     *
      * <p>Fails fast if the JVM lacks SHA-256 or HmacSHA256, so a broken runtime is caught at startup
      * rather than on the first DLQ record. The decoded key bytes are zero-filled before returning;
      * only the {@link SecretKeySpec}'s own copy is kept.
      *
      * @param settingLabel the operator-facing name of the setting, for error messages
-     * @param configured the base64 (RFC 4648) encoding of at least 32 key bytes
+     * @param configured the base64 (RFC 4648) encoding of at least 32 key bytes; may be null
+     * @throws InvalidDigestKeyException if {@code configured} is missing, not base64 or too short
      * @throws PayloadDigestException if SHA-256 or HmacSHA256 is unavailable
      */
     public static PayloadDigester fromBase64Key(String settingLabel, String configured) {
-        byte[] decoded = Base64.getDecoder().decode(configured);
+        byte[] decoded = decodeKey(settingLabel, configured);
         try {
             SecretKey key = new SecretKeySpec(decoded, HMAC_ALGORITHM);
             String fingerprint = fingerprintOf(decoded);
@@ -94,6 +102,29 @@ public final class PayloadDigester {
     @Override
     public String toString() {
         return "PayloadDigester[keyFingerprint=" + keyFingerprint + "]";
+    }
+
+    private static byte[] decodeKey(String settingLabel, String configured) {
+        String value = configured == null ? "" : configured.strip();
+        if (value.isEmpty()) {
+            throw new InvalidDigestKeyException(Reason.MISSING, settingLabel
+                    + " is required: set it to the base64 encoding of at least " + MIN_KEY_BYTES
+                    + " random bytes");
+        }
+        byte[] decoded;
+        try {
+            decoded = Base64.getDecoder().decode(value);
+        } catch (IllegalArgumentException notBase64) {
+            // Not chained: the decoder's message quotes the offending character of the key.
+            throw new InvalidDigestKeyException(Reason.NOT_BASE64,
+                    settingLabel + " must be standard base64 (RFC 4648)");
+        }
+        if (decoded.length < MIN_KEY_BYTES) {
+            Arrays.fill(decoded, (byte) 0);
+            throw new InvalidDigestKeyException(Reason.TOO_SHORT,
+                    settingLabel + " must decode to at least " + MIN_KEY_BYTES + " bytes");
+        }
+        return decoded;
     }
 
     private static String fingerprintOf(byte[] keyBytes) throws NoSuchAlgorithmException {

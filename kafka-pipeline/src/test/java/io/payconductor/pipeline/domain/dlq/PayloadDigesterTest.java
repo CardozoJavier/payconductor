@@ -1,23 +1,47 @@
 package io.payconductor.pipeline.domain.dlq;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
+import static org.junit.jupiter.api.Named.named;
 
+import io.payconductor.pipeline.domain.dlq.InvalidDigestKeyException.Reason;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
+import java.util.stream.Stream;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class PayloadDigesterTest {
 
     private static final String LABEL =
             "payconductor.kafka.dlq-digest-key (env PAYCONDUCTOR_DLQ_DIGEST_KEY)";
+
+    /**
+     * The fixed text of the three rejection messages in contracts/configuration.md. A piece of the
+     * supplied value that also occurs here, such as "base" in {@code not-base64-…}, can't tell an
+     * echo from the wording, so the echo check skips it.
+     */
+    private static final String CONTRACT_WORDING = LABEL
+            + " is required: set it to the base64 encoding of at least 32 random bytes"
+            + " must be standard base64 (RFC 4648)"
+            + " must decode to at least 32 bytes";
+
+    private static final int ECHO_PIECE = 4;
+
+    private static final String ALPHANUMERICS =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -129,6 +153,100 @@ class PayloadDigesterTest {
         assertThat(rendered)
                 .doesNotContain(configured)
                 .doesNotContainIgnoringCase(hex(key));
+    }
+
+    @ParameterizedTest
+    @MethodSource("missingKeys")
+    void should_reject_key_as_missing_when_it_is_null_or_blank(String configured) {
+        assertRejected(configured, Reason.MISSING, "base64");
+    }
+
+    @ParameterizedTest
+    @MethodSource("nonBase64Keys")
+    void should_reject_key_as_not_base64_when_the_strict_decoder_refuses_it(String configured) {
+        assertRejected(configured, Reason.NOT_BASE64, "base64");
+    }
+
+    @Test
+    void should_reject_key_as_too_short_when_it_decodes_to_31_bytes() {
+        assertRejected(base64(randomKey(31)), Reason.TOO_SHORT, "32 bytes");
+    }
+
+    @ParameterizedTest
+    @MethodSource("surroundingWhitespace")
+    void should_give_the_bare_key_fingerprint_when_key_has_surrounding_whitespace(String layout)
+            throws Exception {
+        byte[] key = randomKey(32);
+
+        PayloadDigester digester = PayloadDigester.fromBase64Key(LABEL, layout.formatted(base64(key)));
+
+        assertThat(digester.keyFingerprint()).isEqualTo(independentFingerprint(key));
+    }
+
+    static Stream<Named<String>> missingKeys() {
+        return Stream.of(
+                named("null", null),
+                named("empty", ""),
+                named("three spaces", "   "),
+                named("lone newline", "\n"));
+    }
+
+    static Stream<Named<String>> nonBase64Keys() {
+        String valid = base64(randomKey(32));
+        int middle = valid.length() / 2;
+        return Stream.of(
+                named("not-base64-<random>", "not-base64-" + randomAlphanumeric(24)),
+                named("valid key with an inner space",
+                        valid.substring(0, middle) + " " + valid.substring(middle)),
+                named("valid key with an inner line break",
+                        valid.substring(0, middle) + "\n" + valid.substring(middle)));
+    }
+
+    static Stream<Named<String>> surroundingWhitespace() {
+        return Stream.of(
+                named("surrounding space", " %s "),
+                named("trailing newline", "%s\n"));
+    }
+
+    /**
+     * Asserts the rejection's reason, that its message names the setting and what it needs, that it
+     * chains no cause (the JDK decoder's own message quotes a key character), and that it quotes no
+     * 4-character piece of the supplied value.
+     */
+    private static void assertRejected(String configured, Reason reason, String requirement) {
+        assertThatExceptionOfType(InvalidDigestKeyException.class)
+                .isThrownBy(() -> PayloadDigester.fromBase64Key(LABEL, configured))
+                .withNoCause()
+                .satisfies(rejection -> {
+                    assertThat(rejection.reason()).isEqualTo(reason);
+                    assertThat(rejection.getMessage()).contains(LABEL).contains(requirement);
+                    assertThat(echoedPieces(rejection.getMessage(), configured))
+                            .as("offsets of 4-character pieces of the supplied value in the message")
+                            .isEmpty();
+                });
+    }
+
+    /** Where the value's 4-character pieces found in {@code message} start, contract wording aside. */
+    private static List<Integer> echoedPieces(String message, String configured) {
+        List<Integer> echoed = new ArrayList<>();
+        if (configured == null) {
+            return echoed;
+        }
+        for (int i = 0; i + ECHO_PIECE <= configured.length(); i++) {
+            String piece = configured.substring(i, i + ECHO_PIECE);
+            if (message.contains(piece) && !CONTRACT_WORDING.contains(piece)) {
+                echoed.add(i);
+            }
+        }
+        return echoed;
+    }
+
+    private static String randomAlphanumeric(int length) {
+        StringBuilder text = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            text.append(ALPHANUMERICS.charAt(RANDOM.nextInt(ALPHANUMERICS.length())));
+        }
+        return text.toString();
     }
 
     private static byte[] randomKey(int length) {
