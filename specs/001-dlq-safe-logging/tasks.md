@@ -36,7 +36,7 @@ data-model.md, research.md and contracts/, which the implementer reads.
 
 **Purpose**: make failsafe run the `*IT` classes against the module's compiled classes.
 
-- [ ] T001 Bind maven-failsafe-plugin in the module (version and the integration-test and verify executions come from the parent's pluginManagement) with `<configuration><classesDirectory>${project.build.outputDirectory}</classesDirectory></configuration>`, so the ITs load the compiled classes rather than the jar that spring-boot-maven-plugin repackages (research R10) in kafka-pipeline/pom.xml
+- [X] T001 Bind maven-failsafe-plugin in the module (version and the integration-test and verify executions come from the parent's pluginManagement) with `<configuration><classesDirectory>${project.build.outputDirectory}</classesDirectory></configuration>`, so the ITs load the compiled classes rather than the jar that spring-boot-maven-plugin repackages (research R10) in kafka-pipeline/pom.xml
 
 ---
 

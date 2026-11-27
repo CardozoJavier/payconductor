@@ -90,6 +90,15 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <!-- spring-boot-maven-plugin repackages the module jar into the BOOT-INF layout at
+                         package; point the ITs at target/classes so they can load the application. -->
+                    <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
 </project>
