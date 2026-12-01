@@ -2,13 +2,16 @@ package io.payconductor.projection.infrastructure.consumer;
 
 import static io.payconductor.projection.infrastructure.consumer.KafkaPostgresTestResource.PARTITIONS;
 import static io.payconductor.projection.infrastructure.consumer.KafkaPostgresTestResource.TOPIC;
+import static io.restassured.RestAssured.given;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.SoftAssertions.assertSoftly;
 import static org.awaitility.Awaitility.await;
+import static org.hamcrest.Matchers.hasItem;
 
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
@@ -54,6 +57,9 @@ import org.junit.jupiter.api.Test;
  * frameworks at the service's INFO. Each consumed record must produce one DEBUG line with its
  * coordinates and payload size, and no log output may carry any part of a record's value, key or
  * headers (US1; FR-001 to FR-005; SC-001, SC-002; contracts/consumed-record-log-line.md).
+ * Consumption must stay as it was: every record acknowledged and its offset committed, empty,
+ * non-UTF-8 and no-value records included, the channel live, and no line written while DEBUG is
+ * off (US2; FR-006, FR-007; SC-003).
  *
  * <p>The methods share one boot, and with it the topic, the consumer group and the root logger. So
  * that they don't depend on their order, every method opens its own {@link LogCapture} before
@@ -75,9 +81,15 @@ class PaymentEventConsumerIT {
 
     private static final String GROUP = "projection-service";
 
+    /** The log category application.properties sets to DEBUG, and the profile to TRACE. */
+    private static final String PAYCONDUCTOR_CATEGORY = "io.payconductor";
+
     /** The consumer's logger, as contracts/consumed-record-log-line.md names it. */
     private static final String CONSUMER_LOGGER =
             "io.payconductor.projection.infrastructure.consumer.PaymentEventConsumer";
+
+    /** The prefix of SmallRye Reactive Messaging's loggers: its provider and Kafka connector. */
+    private static final String MESSAGING_LOGGERS = "io.smallrye.reactive.messaging";
 
     /** The whole text of a consumer line, as contracts/consumed-record-log-line.md defines it. */
     private static final Pattern CONSUMER_LINE = Pattern.compile(
@@ -126,10 +138,7 @@ class PaymentEventConsumerIT {
     @Test
     void should_log_one_payload_free_coordinates_line_per_record_when_consuming_the_corpus()
             throws Exception {
-        assertThat(Logger.getLogger(CONSUMER_LOGGER).isTraceEnabled())
-                .as("TRACE enabled for the consumer's logger, so the capture holds every level it"
-                        + " can write at")
-                .isTrue();
+        assertTraceEnabledForTheConsumer();
         String idempotencyKeyMarker = randomAlphanumeric(24);
         String failureTextMarker = randomAlphanumeric(24);
         String nonUtf8Marker = randomAlphanumeric(24);
@@ -157,6 +166,161 @@ class PaymentEventConsumerIT {
             softly.check(() -> forbidden.assertAbsentFrom(transcript.text()));
             checkConsumerLines(softly, transcript, produced);
         });
+    }
+
+    @Test
+    void should_commit_every_partition_to_its_end_and_stay_live_when_consuming_edge_records()
+            throws Exception {
+        assertTraceEnabledForTheConsumer();
+        String headerMarker = randomAlphanumeric(24);
+        List<String> nonUtf8Markers =
+                List.of(randomAlphanumeric(24), randomAlphanumeric(24), randomAlphanumeric(24));
+        // Record i goes to partition i % 3, so every partition gets one record of each kind, and
+        // each kind is first on one partition, second on another and last on the third.
+        List<Sent> edgeRecords = List.of(
+                Sent.keyed("empty value", new byte[0]),
+                Sent.keyed("non-UTF-8 value", nonUtf8(nonUtf8Markers.get(0))),
+                Sent.keyed("tombstone", null),
+                Sent.keyed("non-UTF-8 value", nonUtf8(nonUtf8Markers.get(1))),
+                Sent.keyed("tombstone", null),
+                Sent.keyed("empty value", new byte[0]),
+                Sent.keyed("tombstone", null),
+                Sent.keyed("empty value", new byte[0]),
+                Sent.keyed("non-UTF-8 value", nonUtf8(nonUtf8Markers.get(2))));
+
+        List<Produced> produced;
+        Throwable commitsShortOfEnd;
+        Transcript transcript;
+        try (LogCapture capture = LogCapture.start()) {
+            produced = produce(edgeRecords, headerMarker);
+            // Kept rather than thrown, so that a channel that stalls still reports its liveness,
+            // the framework's warnings and its lines below.
+            commitsShortOfEnd = catchThrowable(PaymentEventConsumerIT::awaitCommitsAtEndOffsets);
+            transcript = Transcript.of(capture.entries());
+        }
+
+        ForbiddenText forbidden = recordContent(edgeRecords, headerMarker);
+        nonUtf8Markers.forEach(marker -> forbidden.marker("non-UTF-8 value marker", marker));
+        assertSoftly(softly -> {
+            softly.assertThat(commitsShortOfEnd)
+                    .as("failure waiting for the committed offsets to reach the end offsets")
+                    .isNull();
+            softly.check(PaymentEventConsumerIT::assertPaymentEventsLive);
+            checkConsumerLines(softly, transcript, produced);
+            softly.assertThat(messagingWarnings(transcript))
+                    .as("capture entries from %s* at WARNING or above", MESSAGING_LOGGERS)
+                    .isEmpty();
+            softly.check(() -> forbidden.assertAbsentFrom(transcript.text()));
+        });
+    }
+
+    @Test
+    void should_write_no_consumer_line_and_still_commit_when_debug_is_off() throws Exception {
+        String headerMarker = randomAlphanumeric(24);
+        String idempotencyKeyMarker = randomAlphanumeric(24);
+        String failureTextMarker = randomAlphanumeric(24);
+        String nonUtf8Marker = randomAlphanumeric(24);
+        String controlMarker = randomAlphanumeric(24);
+        Sent initiated =
+                Sent.keyed("PaymentInitiated JSON", paymentInitiated(idempotencyKeyMarker));
+        Sent failed = Sent.keyed("8 KiB PaymentFailed JSON", paymentFailed(failureTextMarker));
+        Sent nonUtf8Value = Sent.keyed("non-UTF-8 value", nonUtf8(nonUtf8Marker));
+        Sent control = Sent.keyed(
+                "positive-control PaymentInitiated JSON", paymentInitiated(controlMarker));
+
+        java.util.logging.Logger payconductorCategory =
+                java.util.logging.Logger.getLogger(PAYCONDUCTOR_CATEGORY);
+        Transcript debugOff;
+        List<Produced> controlProduced;
+        Transcript transcript;
+        try (LogCapture capture = LogCapture.start()) {
+            java.util.logging.Level previousLevel = payconductorCategory.getLevel();
+            payconductorCategory.setLevel(Level.INFO);
+            try {
+                assertThat(Logger.getLogger(CONSUMER_LOGGER).isDebugEnabled())
+                        .as("DEBUG enabled for the consumer's logger with %s at INFO",
+                                PAYCONDUCTOR_CATEGORY)
+                        .isFalse();
+                produce(List.of(initiated, failed, nonUtf8Value), headerMarker);
+                awaitCommitsAtEndOffsets();
+                debugOff = Transcript.of(capture.entries());
+            } finally {
+                payconductorCategory.setLevel(previousLevel);
+            }
+            // Positive control: with the level restored, the same capture must get the one line
+            // for a record sent to partition 0.
+            controlProduced = produce(List.of(control), headerMarker);
+            awaitCommitsAtEndOffsets();
+            transcript = Transcript.of(capture.entries());
+        }
+
+        ForbiddenText forbidden =
+                recordContent(List.of(initiated, failed, nonUtf8Value, control), headerMarker)
+                        .marker("idempotency-key marker", idempotencyKeyMarker)
+                        .marker("failure-text marker", failureTextMarker)
+                        .marker("non-UTF-8 value marker", nonUtf8Marker)
+                        .marker("positive-control idempotency-key marker", controlMarker);
+        assertSoftly(softly -> {
+            softly.assertThat(consumerEntryLines(debugOff))
+                    .as("capture lines of consumer entries while %s was at INFO",
+                            PAYCONDUCTOR_CATEGORY)
+                    .isEmpty();
+            softly.check(() -> forbidden.assertAbsentFrom(transcript.text()));
+            checkConsumerLines(softly, transcript, controlProduced);
+        });
+    }
+
+    /**
+     * Fails unless the consumer's logger has TRACE enabled, so that a capture holds everything the
+     * consumer can write and a leak check over it covers every level.
+     */
+    private static void assertTraceEnabledForTheConsumer() {
+        assertThat(Logger.getLogger(CONSUMER_LOGGER).isTraceEnabled())
+                .as("TRACE enabled for the consumer's logger, so the capture holds every level it"
+                        + " can write at")
+                .isTrue();
+    }
+
+    /**
+     * Fails unless {@code GET /q/health/live} answers 200 with the {@code payment-events} channel
+     * reported {@code [OK]}. A channel that has failed, for example on a nacked record under the
+     * connector's default fail-stop strategy, is reported {@code [KO]}, and the endpoint answers
+     * 503.
+     */
+    private static void assertPaymentEventsLive() {
+        given().when().get("/q/health/live")
+                .then()
+                .statusCode(200)
+                .body("checks.data.'payment-events'", hasItem("[OK]"));
+    }
+
+    /** The capture lines of the consumer's entries, at any level. */
+    private static List<Integer> consumerEntryLines(Transcript transcript) {
+        return transcript.entries().stream()
+                .filter(numbered -> CONSUMER_LOGGER.equals(numbered.entry().loggerName()))
+                .map(Transcript.Numbered::line)
+                .toList();
+    }
+
+    /**
+     * SmallRye Reactive Messaging's entries at WARNING or above, such as a method that threw
+     * (SRMSG00200, SRMSG00201), a nack under fail-stop (SRMSG18203), a source failure (SRMSG18228)
+     * or a FATAL (SRMSG18241). Levels are compared by value, because JBoss names them WARN, ERROR
+     * and FATAL, and JUL names them WARNING and SEVERE. Each entry is named by its capture line,
+     * level and logger, never by its text.
+     */
+    private static List<String> messagingWarnings(Transcript transcript) {
+        List<String> warnings = new ArrayList<>();
+        for (Transcript.Numbered numbered : transcript.entries()) {
+            LogCapture.Entry entry = numbered.entry();
+            if (entry.loggerName() != null
+                    && entry.loggerName().startsWith(MESSAGING_LOGGERS)
+                    && entry.level().intValue() >= java.util.logging.Level.WARNING.intValue()) {
+                warnings.add("line " + numbered.line() + ": " + entry.level().getName()
+                        + " [" + entry.loggerName() + "]");
+            }
+        }
+        return warnings;
     }
 
     /**
