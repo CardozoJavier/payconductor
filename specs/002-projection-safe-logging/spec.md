@@ -2,7 +2,7 @@
 
 **Feature Branch**: `002-projection-safe-logging`  
 **Created**: 2026-11-30  
-**Status**: Approved (Gate 1, 2026-11-30)  
+**Status**: Implemented (2026-12-02)  
 **Path**: full  
 **Amended**: 2026-12-01, after plan review round 1. FR-001, the key-and-headers edge case and the framework Assumption carve out CloudEvents parse failures (see Clarifications).  
 **Base**: 59a7641dac0856f6af63022d4fc7dfd86bec2e88 (main)  
