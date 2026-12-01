@@ -33,8 +33,8 @@ An event-driven payment orchestration platform built with a microservices archit
 # 1. Start infrastructure (Kafka, PostgreSQL, Redis, observability stack)
 docker-compose up -d
 
-# 2. Build all modules. The kafka-pipeline integration tests run against Testcontainers, so Docker
-#    must be running: without it the build fails instead of skipping them.
+# 2. Build all modules. The kafka-pipeline and projection-service integration tests run against
+#    Testcontainers, so Docker must be running: without it the build fails instead of skipping them.
 mvn clean install
 
 # 3. Run services

@@ -91,7 +91,7 @@ empty, non-UTF-8 and no-value records, and the channel's settings are unchanged.
 
 ## Phase 5: Polish & Cross-Cutting Concerns
 
-- [ ] T005 Update the Getting Started build comment so that it names projection-service's integration tests alongside kafka-pipeline's as running against Testcontainers, so Docker must be running for `mvn clean install` in README.md
+- [X] T005 Update the Getting Started build comment so that it names projection-service's integration tests alongside kafka-pipeline's as running against Testcontainers, so Docker must be running for `mvn clean install` in README.md
 
 ---
 
