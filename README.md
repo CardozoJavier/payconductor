@@ -91,6 +91,38 @@ without one.
 | Grafana | http://localhost:3000 (admin/admin) |
 | Schema Registry | http://localhost:8081 |
 
+## External checks
+
+[Checkly](https://www.checklyhq.com) API checks in `__checks__/` call PayConductor from outside the
+network. There is one so far, on `payment-service` health. Running it takes:
+
+- Node.js 22.13 or later
+- [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/),
+  for a local run
+- `CHECKLY_API_KEY` and `CHECKLY_ACCOUNT_ID`, in the environment or in `.env`, which is git-ignored
+
+Checkly calls the service from its own cloud, so a local run needs a public URL. A Cloudflare quick
+tunnel gives a temporary one:
+
+```bash
+npm ci
+
+# 1. Run payment-service with only a bare health status exposed
+docker-compose up -d postgres
+mvn -pl payment-service -am package -DskipTests
+java -jar payment-service/target/payment-service-1.0.0-SNAPSHOT.jar \
+    --management.endpoint.health.show-details=never \
+    --management.endpoints.web.exposure.include=health
+
+# 2. In a second terminal, open the tunnel; it prints the public URL
+cloudflared tunnel --url http://localhost:8080
+
+# 3. In a third terminal, run the checks
+npx checkly test -e PAYMENT_SERVICE_URL=https://<name>.trycloudflare.com
+```
+
+The tunnel publishes every endpoint of the service without authentication. Close it when the run ends.
+
 ## Operations
 
 ### Verifying a DLQ digest

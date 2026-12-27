@@ -47,3 +47,8 @@ docker/data/
 
 # Spec Kit / keel: the current-feature pointer, local to each checkout
 .specify/feature.json
+
+# Checkly checks (npm)
+node_modules/
+checkly-json-report.json
+checkly-github-report.md

@@ -1,0 +1,12 @@
+{
+  "name": "payconductor-checks",
+  "private": true,
+  "description": "Checkly checks for PayConductor's public HTTP endpoints",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "devDependencies": {
+    "checkly": "10.13.0"
+  }
+}
